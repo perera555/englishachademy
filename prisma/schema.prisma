@@ -1,0 +1,750 @@
+// English Master Academy – data model
+// Historical records (attempts, answers, reports, certificates) store snapshots
+// of the content they were taken against, so editing or deleting course content
+// never rewrites a student's history.
+
+generator client {
+  provider = "prisma-client"
+  output   = "../lib/generated/prisma"
+}
+
+datasource db {
+  provider = "postgresql"
+}
+
+// ───────────────────────────── Enums ─────────────────────────────
+
+enum Role {
+  STUDENT
+  TEACHER
+  ADMIN
+}
+
+enum AccountStatus {
+  ACTIVE
+  SUSPENDED
+  DEACTIVATED
+}
+
+enum SubscriptionStatus {
+  FREE
+  TRIAL
+  ACTIVE
+  EXPIRED
+  CANCELLED
+}
+
+enum Skill {
+  LISTENING
+  SPEAKING
+  READING
+  WRITING
+  GRAMMAR
+  VOCABULARY
+  PRONUNCIATION
+  SENTENCE_CONSTRUCTION
+  FLUENCY
+  SPELLING
+}
+
+enum ContentKind {
+  OBJECTIVES
+  EXPLANATION
+  EXAMPLES
+  SINHALA
+  VOCABULARY
+  AUDIO
+  LISTENING
+  SPEAKING
+  READING
+  WRITING
+  EXERCISE
+  KNOWLEDGE_CHECK
+  HOMEWORK
+}
+
+enum ProgressStatus {
+  NOT_STARTED
+  IN_PROGRESS
+  COMPLETED
+}
+
+enum ActivityType {
+  LESSON_OPENED
+  CONTENT_COMPLETED
+  EXERCISE_ATTEMPT
+  ANSWER_SUBMITTED
+  LISTENING_ACTIVITY
+  SPEAKING_ACTIVITY
+  READING_ACTIVITY
+  WRITING_SUBMISSION
+  SESSION_COMPLETED
+  ASSESSMENT_STARTED
+  ASSESSMENT_SUBMITTED
+  CERTIFICATE_ISSUED
+  PRACTICE_ASSIGNED
+}
+
+enum AssessmentType {
+  DAILY
+  SESSION
+  MODULE
+  WEEKLY
+  MONTHLY
+  LEVEL
+  FINAL_COURSE
+  IELTS
+  PTE
+}
+
+enum RubricLevel {
+  BEGINNER
+  ELEMENTARY
+  INTERMEDIATE
+  ADVANCED
+  IELTS
+  PTE
+}
+
+enum QuestionType {
+  MCQ
+  TRUE_FALSE
+  FILL_BLANK
+  SHORT_ANSWER
+  ORDERING
+  WRITING
+  SPEAKING
+}
+
+enum AttemptStatus {
+  IN_PROGRESS
+  SUBMITTED
+  PENDING_REVIEW
+  GRADED
+}
+
+enum EvaluatedBy {
+  AUTO
+  AI_ESTIMATE
+  TEACHER
+}
+
+enum AttendanceStatus {
+  PRESENT
+  ABSENT
+  LATE
+  EXCUSED
+}
+
+enum ReportKind {
+  WEEKLY
+  MONTHLY
+  COURSE
+  EXAM
+  CUSTOM
+}
+
+enum PracticeSource {
+  TEACHER
+  SYSTEM
+}
+
+enum PracticeStatus {
+  ASSIGNED
+  COMPLETED
+  DISMISSED
+}
+
+enum CertificateStatus {
+  ISSUED
+  REVOKED
+}
+
+enum EnrollmentStatus {
+  ACTIVE
+  COMPLETED
+  WITHDRAWN
+}
+
+// ───────────────────────────── Identity ─────────────────────────────
+
+model User {
+  id           String        @id @default(cuid())
+  email        String        @unique
+  passwordHash String
+  fullName     String
+  role         Role          @default(STUDENT)
+  status       AccountStatus @default(ACTIVE)
+  createdAt    DateTime      @default(now())
+  updatedAt    DateTime      @updatedAt
+  lastLoginAt  DateTime?
+
+  student          StudentProfile?
+  feedbackGiven    TeacherFeedback[]  @relation("FeedbackAuthor")
+  classesTaught    Class[]            @relation("ClassTeacher")
+  homeworkSet      Homework[]         @relation("HomeworkAuthor")
+  practiceAssigned AssignedPractice[] @relation("PracticeAssigner")
+  reportsGenerated ProgressReport[]   @relation("ReportGenerator")
+  auditLogs        AuditLog[]
+}
+
+/// One row per calendar year; lastValue only ever increases, so IDs are never reused.
+model StudentSequence {
+  year      Int      @id
+  lastValue Int      @default(0)
+  updatedAt DateTime @updatedAt
+}
+
+model StudentProfile {
+  id                 String             @id @default(cuid())
+  studentCode        String             @unique // e.g. EMA-2026-000001 (permanent)
+  userId             String             @unique
+  user               User               @relation(fields: [userId], references: [id], onDelete: Restrict)
+  photoUrl           String?
+  gender             String? // MALE | FEMALE | UNSPECIFIED
+  contactNumber      String?
+  country            String?
+  preferredLanguage  String             @default("si") // explanation language: si | en | ta
+  registrationDate   DateTime           @default(now())
+  currentLevelId     String?
+  currentLevel       Level?             @relation(fields: [currentLevelId], references: [id])
+  programme          String?
+  accountStatus      AccountStatus      @default(ACTIVE)
+  subscriptionStatus SubscriptionStatus @default(FREE)
+  lastActiveAt       DateTime?
+  deletedAt          DateTime? // soft delete – code is never re-issued
+
+  enrollments       Enrollment[]
+  sessionProgress   SessionProgress[]
+  activities        SessionActivity[]
+  attempts          AssessmentAttempt[]
+  skillScores       SkillScore[]
+  snapshots         StudentProgressSnapshot[]
+  reports           ProgressReport[]
+  feedback          TeacherFeedback[]
+  certificates      Certificate[]
+  homeworkSubs      HomeworkSubmission[]
+  homeworkAssigned  Homework[]          @relation("HomeworkStudent")
+  attendance        Attendance[]
+  classEnrollments  ClassEnrollment[]
+  assignedPractice  AssignedPractice[]
+
+  @@index([lastActiveAt])
+  @@index([currentLevelId])
+}
+
+// ───────────────────────────── Curriculum ─────────────────────────────
+
+model Level {
+  id       String           @id @default(cuid())
+  code     String           @unique // PRE_ENGLISH, BASIC, ELEMENTARY, ...
+  name     String
+  order    Int              @unique
+  rubric   RubricLevel      @default(BEGINNER)
+  courses  Course[]
+  students StudentProfile[]
+  assessments Assessment[]
+}
+
+model Course {
+  id          String   @id @default(cuid())
+  slug        String   @unique
+  title       String
+  description String
+  levelId     String
+  level       Level    @relation(fields: [levelId], references: [id])
+  order       Int      @default(0)
+  published   Boolean  @default(true)
+  /// certificate rules (configurable per course)
+  certRequireAllSessions Boolean @default(true)
+  certMinFinalScore      Float   @default(70)
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  modules      Module[]
+  enrollments  Enrollment[]
+  assessments  Assessment[]
+  certificates Certificate[]
+  classes      Class[]
+}
+
+model Enrollment {
+  id          String           @id @default(cuid())
+  studentId   String
+  student     StudentProfile   @relation(fields: [studentId], references: [id])
+  courseId    String
+  course      Course           @relation(fields: [courseId], references: [id])
+  status      EnrollmentStatus @default(ACTIVE)
+  enrolledAt  DateTime         @default(now())
+  completedAt DateTime?
+
+  @@unique([studentId, courseId])
+}
+
+model Module {
+  id          String            @id @default(cuid())
+  courseId    String
+  course      Course            @relation(fields: [courseId], references: [id], onDelete: Cascade)
+  order       Int
+  title       String
+  description String?
+  sessions    LearningSession[]
+  assessments Assessment[]
+
+  @@unique([courseId, order])
+}
+
+enum UnlockRule {
+  SEQUENTIAL // previous session must be completed
+  OPEN       // always available
+}
+
+model LearningSession {
+  id          String     @id @default(cuid())
+  moduleId    String
+  module      Module     @relation(fields: [moduleId], references: [id], onDelete: Cascade)
+  number      Int
+  title       String
+  summary     String?
+  objectives  String[]
+  skills      Skill[]
+  /// completion thresholds – null means "use global setting"
+  minContentPercent Float?
+  passMark          Float?
+  unlockRule        UnlockRule @default(SEQUENTIAL)
+  estimatedMinutes  Int        @default(30)
+
+  contents    SessionContent[]
+  progress    SessionProgress[]
+  activities  SessionActivity[]
+  assessments Assessment[]
+  homework    Homework[]
+  practice    AssignedPractice[]
+
+  @@unique([moduleId, number])
+}
+
+/// A block of session content. `body` is JSON whose shape depends on `kind`
+/// (see lib/content-types.ts).
+model SessionContent {
+  id        String      @id @default(cuid())
+  sessionId String
+  session   LearningSession @relation(fields: [sessionId], references: [id], onDelete: Cascade)
+  order     Int
+  kind      ContentKind
+  title     String
+  skill     Skill?
+  mandatory Boolean     @default(true)
+  body      Json
+
+  @@unique([sessionId, order])
+}
+
+model SessionProgress {
+  id               String         @id @default(cuid())
+  studentId        String
+  student          StudentProfile @relation(fields: [studentId], references: [id])
+  sessionId        String
+  session          LearningSession @relation(fields: [sessionId], references: [id], onDelete: Restrict)
+  status           ProgressStatus @default(NOT_STARTED)
+  completedContent String[]       // SessionContent ids
+  bestScore        Float?
+  startedAt        DateTime?
+  completedAt      DateTime?
+  timeSpentSec     Int            @default(0)
+  updatedAt        DateTime       @updatedAt
+
+  @@unique([studentId, sessionId])
+  @@index([studentId, status])
+}
+
+/// Append-only learning log. Never updated or deleted.
+model SessionActivity {
+  id         String         @id @default(cuid())
+  studentId  String
+  student    StudentProfile @relation(fields: [studentId], references: [id])
+  sessionId  String?
+  session    LearningSession? @relation(fields: [sessionId], references: [id], onDelete: SetNull)
+  contentId  String?
+  type       ActivityType
+  skill      Skill?
+  isCorrect  Boolean?
+  score      Float?
+  durationSec Int?
+  /// snapshot of what the student saw and did (question text, answer, correction)
+  payload    Json?
+  createdAt  DateTime       @default(now())
+
+  @@index([studentId, createdAt])
+  @@index([studentId, type])
+}
+
+// ───────────────────────────── Examinations ─────────────────────────────
+
+/// Reusable question bank (admins build exams from these without code changes)
+model QuestionBankItem {
+  id            String       @id @default(cuid())
+  skill         Skill
+  subskill      String?      // e.g. "main idea", "inference", "spelling"
+  type          QuestionType
+  levelCode     String?      // matches Level.code
+  prompt        String
+  passage       String?      // reading passage / listening transcript
+  audioText     String?      // text spoken by TTS when no audio file
+  audioUrl      String?
+  chart         Json?        // graph/table for chart-description tasks (see lib/content-types.ts ChartSpec)
+  options       Json?        // string[] for MCQ / ORDERING
+  answer        Json?        // correct answer(s); null for WRITING / SPEAKING
+  explanation   String?
+  explanationSi String?
+  marks         Float        @default(1)
+  tags          String[]
+  archived      Boolean      @default(false)
+  createdAt     DateTime     @default(now())
+  updatedAt     DateTime     @updatedAt
+
+  usages AssessmentQuestion[]
+
+  @@index([skill, levelCode])
+}
+
+model Assessment {
+  id          String         @id @default(cuid())
+  code        String         @unique
+  title       String
+  description String?
+  type        AssessmentType
+  category    String         // vocabulary | grammar | listening | mixed | ielts-academic | ...
+  rubric      RubricLevel    @default(BEGINNER)
+  levelId     String?
+  level       Level?         @relation(fields: [levelId], references: [id])
+  courseId    String?
+  course      Course?        @relation(fields: [courseId], references: [id])
+  moduleId    String?
+  module      Module?        @relation(fields: [moduleId], references: [id])
+  sessionId   String?
+  session     LearningSession? @relation(fields: [sessionId], references: [id])
+  timeLimitMin  Int?
+  passMark      Float        @default(70)
+  maxAttempts   Int?         // null = unlimited
+  cooldownHours Int          @default(0)
+  shuffle       Boolean      @default(false)
+  published     Boolean      @default(true)
+  isFinalForCourse Boolean   @default(false)
+  version     Int            @default(1)
+  createdAt   DateTime       @default(now())
+  updatedAt   DateTime       @updatedAt
+
+  questions AssessmentQuestion[]
+  attempts  AssessmentAttempt[]
+  practice  AssignedPractice[]
+
+  @@index([type, published])
+}
+
+model AssessmentQuestion {
+  id           String           @id @default(cuid())
+  assessmentId String
+  assessment   Assessment       @relation(fields: [assessmentId], references: [id], onDelete: Cascade)
+  bankItemId   String
+  bankItem     QuestionBankItem @relation(fields: [bankItemId], references: [id], onDelete: Restrict)
+  order        Int
+  marks        Float?           // overrides bank item marks
+  section      String?          // e.g. "Part 1"
+
+  @@unique([assessmentId, bankItemId])
+  @@index([assessmentId, order])
+}
+
+model AssessmentAttempt {
+  id             String         @id @default(cuid())
+  assessmentId   String
+  assessment     Assessment     @relation(fields: [assessmentId], references: [id], onDelete: Restrict)
+  studentId      String
+  student        StudentProfile @relation(fields: [studentId], references: [id])
+  attemptNo      Int
+  status         AttemptStatus  @default(IN_PROGRESS)
+  // snapshot – preserved even if the assessment is edited later
+  assessmentTitle String
+  assessmentType  AssessmentType
+  levelName       String?
+  assessmentVersion Int
+  passMark        Float
+  timeLimitMin    Int?
+  startedAt      DateTime       @default(now())
+  completedAt    DateTime?
+  timeTakenSec   Int?
+  totalQuestions Int            @default(0)
+  correctCount   Int            @default(0)
+  incorrectCount Int            @default(0)
+  unansweredCount Int           @default(0)
+  totalMarks     Float          @default(0)
+  marksAwarded   Float          @default(0)
+  percentage     Float?
+  passed         Boolean?
+  containsEstimate Boolean      @default(false) // AI-estimated speaking/writing marks
+  feedback       String?
+
+  answers     AssessmentAnswer[]
+  skillScores SkillScore[]
+  certificate Certificate?
+
+  @@unique([studentId, assessmentId, attemptNo])
+  @@index([studentId, completedAt])
+}
+
+model AssessmentAnswer {
+  id               String            @id @default(cuid())
+  attemptId        String
+  attempt          AssessmentAttempt @relation(fields: [attemptId], references: [id], onDelete: Cascade)
+  bankItemId       String?
+  order            Int
+  skill            Skill
+  questionSnapshot Json              // prompt, options, answer, passage at the time
+  response         Json?
+  isCorrect        Boolean?
+  marksAwarded     Float             @default(0)
+  maxMarks         Float
+  evaluatedBy      EvaluatedBy       @default(AUTO)
+  feedback         String?
+  /// automatic error analysis: writing errors found, estimate criteria, improvement tip
+  analysis         Json?
+
+  @@unique([attemptId, order])
+}
+
+model SkillScore {
+  id         String             @id @default(cuid())
+  studentId  String
+  student    StudentProfile     @relation(fields: [studentId], references: [id])
+  attemptId  String?
+  attempt    AssessmentAttempt? @relation(fields: [attemptId], references: [id], onDelete: SetNull)
+  skill      Skill
+  subskill   String?
+  percentage Float
+  isEstimate Boolean            @default(false)
+  recordedAt DateTime           @default(now())
+
+  @@index([studentId, skill, recordedAt])
+}
+
+// ───────────────────────────── Reporting ─────────────────────────────
+
+model StudentProgressSnapshot {
+  id          String         @id @default(cuid())
+  studentId   String
+  student     StudentProfile @relation(fields: [studentId], references: [id])
+  periodStart DateTime
+  periodEnd   DateTime
+  metrics     Json
+  createdAt   DateTime       @default(now())
+
+  @@index([studentId, periodEnd])
+}
+
+model ProgressReport {
+  id            String         @id @default(cuid())
+  reportNo      String         @unique
+  studentId     String
+  student       StudentProfile @relation(fields: [studentId], references: [id])
+  kind          ReportKind
+  periodStart   DateTime
+  periodEnd     DateTime
+  /// frozen report data – rendering a report years later shows what it showed then
+  data          Json
+  generatedById String?
+  generatedBy   User?          @relation("ReportGenerator", fields: [generatedById], references: [id])
+  createdAt     DateTime       @default(now())
+
+  @@index([studentId, createdAt])
+}
+
+model TeacherFeedback {
+  id         String         @id @default(cuid())
+  studentId  String
+  student    StudentProfile @relation(fields: [studentId], references: [id])
+  authorId   String
+  author     User           @relation("FeedbackAuthor", fields: [authorId], references: [id])
+  targetType String         // GENERAL | ATTEMPT | ANSWER | HOMEWORK | ACTIVITY
+  targetId   String?
+  skill      Skill?
+  comment    String
+  createdAt  DateTime       @default(now())
+
+  @@index([studentId, createdAt])
+}
+
+model AssignedPractice {
+  id           String          @id @default(cuid())
+  studentId    String
+  student      StudentProfile  @relation(fields: [studentId], references: [id])
+  source       PracticeSource
+  assignedById String?
+  assignedBy   User?           @relation("PracticeAssigner", fields: [assignedById], references: [id])
+  sessionId    String?
+  session      LearningSession? @relation(fields: [sessionId], references: [id], onDelete: SetNull)
+  assessmentId String?
+  assessment   Assessment?     @relation(fields: [assessmentId], references: [id], onDelete: SetNull)
+  skill        Skill?
+  title        String
+  reason       String
+  status       PracticeStatus  @default(ASSIGNED)
+  createdAt    DateTime        @default(now())
+  completedAt  DateTime?
+
+  @@index([studentId, status])
+}
+
+// ───────────────────────────── Certificates ─────────────────────────────
+
+model Certificate {
+  id               String            @id @default(cuid())
+  certificateNo    String            @unique // EMA-CERT-2026-000001
+  verificationCode String            @unique
+  studentId        String
+  student          StudentProfile    @relation(fields: [studentId], references: [id])
+  courseId         String
+  course           Course            @relation(fields: [courseId], references: [id])
+  finalAttemptId   String?           @unique
+  finalAttempt     AssessmentAttempt? @relation(fields: [finalAttemptId], references: [id])
+  // snapshot
+  studentName      String
+  studentCode      String
+  courseTitle      String
+  levelName        String
+  finalScore       Float
+  completionDate   DateTime
+  status           CertificateStatus @default(ISSUED)
+  revokedReason    String?
+  issuedAt         DateTime          @default(now())
+
+  verifications CertificateVerification[]
+
+  @@unique([studentId, courseId])
+}
+
+model CertificateVerification {
+  id            String      @id @default(cuid())
+  certificateId String
+  certificate   Certificate @relation(fields: [certificateId], references: [id])
+  verifiedAt    DateTime    @default(now())
+  userAgent     String?
+
+  @@index([certificateId])
+}
+
+// ───────────────────────────── Classes & attendance ─────────────────────────────
+
+model Class {
+  id        String   @id @default(cuid())
+  name      String
+  courseId  String?
+  course    Course?  @relation(fields: [courseId], references: [id])
+  teacherId String
+  teacher   User     @relation("ClassTeacher", fields: [teacherId], references: [id])
+  startsOn  DateTime?
+  endsOn    DateTime?
+  active    Boolean  @default(true)
+  createdAt DateTime @default(now())
+
+  enrollments ClassEnrollment[]
+  meetings    ClassMeeting[]
+  homework    Homework[]
+}
+
+model ClassEnrollment {
+  id        String         @id @default(cuid())
+  classId   String
+  class     Class          @relation(fields: [classId], references: [id], onDelete: Cascade)
+  studentId String
+  student   StudentProfile @relation(fields: [studentId], references: [id])
+  enrolledAt DateTime      @default(now())
+
+  @@unique([classId, studentId])
+}
+
+model ClassMeeting {
+  id          String       @id @default(cuid())
+  classId     String
+  class       Class        @relation(fields: [classId], references: [id], onDelete: Cascade)
+  title       String
+  scheduledAt DateTime
+  durationMin Int          @default(60)
+  sessionId   String?      // optional link to curriculum session
+  notes       String?
+  attendance  Attendance[]
+
+  @@index([classId, scheduledAt])
+}
+
+/// Classroom attendance only – self-paced online activity is tracked in SessionActivity.
+model Attendance {
+  id            String           @id @default(cuid())
+  meetingId     String
+  meeting       ClassMeeting     @relation(fields: [meetingId], references: [id], onDelete: Cascade)
+  studentId     String
+  student       StudentProfile   @relation(fields: [studentId], references: [id])
+  status        AttendanceStatus
+  participation Int?             // 1-5
+  note          String?
+  recordedAt    DateTime         @default(now())
+
+  @@unique([meetingId, studentId])
+}
+
+model Homework {
+  id           String          @id @default(cuid())
+  title        String
+  instructions String
+  classId      String?
+  class        Class?          @relation(fields: [classId], references: [id], onDelete: Cascade)
+  studentId    String?         // individual assignment
+  student      StudentProfile? @relation("HomeworkStudent", fields: [studentId], references: [id])
+  sessionId    String?
+  session      LearningSession? @relation(fields: [sessionId], references: [id], onDelete: SetNull)
+  skill        Skill?
+  dueAt        DateTime?
+  authorId     String
+  author       User            @relation("HomeworkAuthor", fields: [authorId], references: [id])
+  createdAt    DateTime        @default(now())
+
+  submissions HomeworkSubmission[]
+}
+
+model HomeworkSubmission {
+  id          String         @id @default(cuid())
+  homeworkId  String
+  homework    Homework       @relation(fields: [homeworkId], references: [id], onDelete: Cascade)
+  studentId   String
+  student     StudentProfile @relation(fields: [studentId], references: [id])
+  content     String
+  submittedAt DateTime       @default(now())
+  score       Float?
+  feedback    String?
+  reviewedAt  DateTime?
+
+  @@unique([homeworkId, studentId])
+}
+
+// ───────────────────────────── Configuration & audit ─────────────────────────────
+
+/// Key/value settings editable by admins (completion thresholds, retake rules…)
+model Setting {
+  key       String   @id
+  value     Json
+  updatedAt DateTime @updatedAt
+}
+
+model AuditLog {
+  id        String   @id @default(cuid())
+  actorId   String?
+  actor     User?    @relation(fields: [actorId], references: [id])
+  action    String
+  entity    String
+  entityId  String?
+  data      Json?
+  createdAt DateTime @default(now())
+
+  @@index([entity, entityId])
+  @@index([createdAt])
+}
