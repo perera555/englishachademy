@@ -1,7 +1,8 @@
 import type { NextConfig } from "next";
 
 const nextConfig: NextConfig = {
-  /* config options here */
+  // A new id for every build, so the installed app can notice a new version and reload itself.
+  env: { NEXT_PUBLIC_BUILD_ID: process.env.VERCEL_DEPLOYMENT_ID || String(Date.now()) },
   experimental: {
     agentFeedback: true,
     authInterrupts: true,
