@@ -90,3 +90,10 @@ body {
   .float-block { animation: none; }
   a.card:hover, .card-3d:hover { transform: none; }
 }
+
+/* Practice Studio – talking avatar + sound wave */
+@keyframes ema-talk { 0% { transform: translateY(0) scale(1); } 100% { transform: translateY(-4px) scale(1.06); } }
+.ema-talking { animation: ema-talk 0.28s ease-in-out infinite alternate; }
+@keyframes ema-bar { 0%, 100% { height: 3px; } 50% { height: 12px; } }
+.ema-wave span { display: block; width: 3px; border-radius: 2px; background: #fcd34d; animation: ema-bar 0.6s ease-in-out infinite; }
+@media (prefers-reduced-motion: reduce) { .ema-talking, .ema-wave span { animation: none; } }

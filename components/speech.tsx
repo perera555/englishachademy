@@ -43,6 +43,17 @@ function pickVoice(uri: string): SpeechSynthesisVoice | undefined {
   return voices.find((v) => v.voiceURI === uri) ?? voices.find((v) => v.lang === "en-GB") ?? voices.find((v) => v.lang.startsWith("en"));
 }
 
+const FEMALE = /female|woman|samantha|karen|serena|moira|tessa|fiona|victoria|zira|hazel|susan|sonia|libby|aria|jenny|emma|natasha|kate|google uk english female|google us english/i;
+const MALE = /\bmale\b|daniel|oliver|arthur|george|ryan|david|mark|guy|thomas|alex|fred|rishi|google uk english male/i;
+
+/** An English voice for a character (f / m), falling back to the student's chosen voice. Shared by the Practice Studio. */
+export function voiceFor(gender: "f" | "m"): SpeechSynthesisVoice | undefined {
+  const voices = (window.speechSynthesis?.getVoices() ?? []).filter((v) => v.lang.toLowerCase().startsWith("en"));
+  const re = gender === "f" ? FEMALE : MALE;
+  return voices.find((v) => re.test(v.name) && v.lang === "en-GB") ?? voices.find((v) => re.test(v.name)) ?? pickVoice(readPrefs().voiceURI);
+}
+export const currentRate = () => readPrefs().rate;
+
 /** Read text aloud with the student's chosen voice and speed. Plays through the system's current output (e.g. a connected Bluetooth headset). */
 export function speak(text: string, opts: { rate?: number; onEnd?: () => void } = {}) {
   const synth = window.speechSynthesis; if (!synth) { opts.onEnd?.(); return; }

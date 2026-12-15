@@ -3,6 +3,7 @@ import { Shell } from "@/components/shell";
 const NAV = [
   { href: "/dashboard", label: "Dashboard" },
   { href: "/courses", label: "Courses" },
+  { href: "/practice", label: "🎤 Practice Studio" },
   { href: "/exams", label: "Examination Centre" },
   { href: "/results-sheet", label: "Result Sheet" },
   { href: "/plan", label: "My Improvement Plan" },

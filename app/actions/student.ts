@@ -179,3 +179,27 @@ export async function dismissPractice(id: string) {
   await db.assignedPractice.updateMany({ where: { id, studentId: student.id }, data: { status: "COMPLETED", completedAt: new Date() } });
   revalidatePath("/plan");
 }
+
+
+// ───────────── Practice Studio (karaoke conversations & read-along) ─────────────
+
+const PracticeSchema = z.object({
+  kind: z.enum(["talk", "intro", "essay", "graph", "speech", "passage", "world", "voices"]),
+  refId: z.string().min(1).max(100),
+  title: z.string().min(1).max(200),
+  score: z.number().min(0).max(100).nullable(),
+  durationSec: z.number().int().min(0).max(7200),
+  lines: z.number().int().min(0).max(500),
+});
+
+/** Records one Practice Studio run in the student's learning record. */
+export async function logPractice(input: z.infer<typeof PracticeSchema>) {
+  const { student } = await requireStudent();
+  const p = PracticeSchema.safeParse(input);
+  if (!p.success) return { ok: false };
+  await logActivity({
+    studentId: student.id, type: "SPEAKING_ACTIVITY", skill: "SPEAKING", score: p.data.score, durationSec: p.data.durationSec,
+    payload: { practice: true, kind: p.data.kind, refId: p.data.refId, title: p.data.title, lines: p.data.lines },
+  });
+  return { ok: true };
+}
