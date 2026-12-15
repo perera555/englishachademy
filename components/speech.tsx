@@ -187,7 +187,37 @@ export function ListenButton({ text, audioUrl, label = "▶ Listen", rate }: { t
  * Recorder
  * ------------------------------------------------------------------ */
 
-type SR = { start: () => void; stop: () => void; onresult: ((e: { results: ArrayLike<{ 0: { transcript: string }; isFinal: boolean }> }) => void) | null; continuous: boolean; interimResults: boolean; lang: string };
+type SR = {
+  start: () => void; stop: () => void; continuous: boolean; interimResults: boolean; lang: string;
+  onresult: ((e: { results: ArrayLike<{ 0: { transcript: string }; isFinal: boolean }> }) => void) | null;
+  onerror: ((e: { error: string }) => void) | null;
+};
+
+/** iPhone / iPad (including iPadOS that reports itself as a Mac). */
+const isIOS = () => typeof navigator !== "undefined" &&
+  (/iP(hone|ad|od)/.test(navigator.userAgent) || (navigator.userAgent.includes("Macintosh") && navigator.maxTouchPoints > 1));
+
+/** Pick a recording format this browser can both record and play back (iPhone needs MP4). */
+function pickMime(video: boolean): string | undefined {
+  if (typeof MediaRecorder === "undefined" || !MediaRecorder.isTypeSupported) return undefined;
+  const list = video ? ["video/mp4", "video/webm;codecs=vp8,opus", "video/webm"] : ["audio/mp4", "audio/webm;codecs=opus", "audio/webm", "audio/aac"];
+  return list.find((t) => MediaRecorder.isTypeSupported(t));
+}
+
+/** File name with the right extension for a recording (iPhone records MP4, most others WebM). */
+export function recordingFileName(blob: Blob, base: string) {
+  const video = blob.type.startsWith("video");
+  const ext = blob.type.includes("mp4") ? (video ? "mp4" : "m4a") : blob.type.includes("aac") ? "aac" : blob.type.includes("ogg") ? "ogg" : "webm";
+  return `${base}${video ? "-video" : ""}.${ext}`;
+}
+
+const SPEECH_ERRORS: Record<string, string> = {
+  "not-allowed": "Speech recognition is blocked. Allow microphone / speech recognition in your browser settings, or type what you said below.",
+  "service-not-allowed": "Speech recognition is not available in this browser. Please type what you said below.",
+  "no-speech": "We didn't hear any speech. Speak a little louder or closer to the microphone, or type what you said below.",
+  "audio-capture": "No microphone was found for speech recognition. Check your headset, or type what you said below.",
+  network: "Speech recognition needs an internet connection. Please type what you said below.",
+};
 
 export type RecordMode = "audio" | "video";
 
@@ -206,6 +236,7 @@ export function useRecorder() {
   const [mode, setMode] = useState<RecordMode>("audio");
   const [stream, setStream] = useState<MediaStream | null>(null);
   const [level, setLevel] = useState(0);
+  const [speechError, setSpeechError] = useState<string>();
   const rec = useRef<MediaRecorder | null>(null);
   const sr = useRef<SR | null>(null);
   const started = useRef(0);
@@ -221,7 +252,7 @@ export function useRecorder() {
   }, []);
 
   async function start() {
-    setError(undefined); setBlob(null); setTranscript("");
+    setError(undefined); setSpeechError(undefined); setBlob(null); setTranscript("");
     window.speechSynthesis?.cancel();
     const audio: MediaTrackConstraints = { echoCancellation: true, noiseSuppression: true, autoGainControl: true, ...(prefs.micId ? { deviceId: { exact: prefs.micId } } : {}) };
     try {
@@ -236,13 +267,17 @@ export function useRecorder() {
       }
       setStream(s);
       const chunks: Blob[] = [];
-      const mr = new MediaRecorder(s, { mimeType: mode === "video" && MediaRecorder.isTypeSupported("video/webm") ? "video/webm" : undefined });
-      mr.ondataavailable = (e) => chunks.push(e.data);
+      const mime = pickMime(mode === "video");
+      const mr = mime ? new MediaRecorder(s, { mimeType: mime }) : new MediaRecorder(s);
+      mr.ondataavailable = (e) => { if (e.data && e.data.size > 0) chunks.push(e.data); };
       mr.onstop = () => {
-        setBlob(new Blob(chunks, { type: mr.mimeType || (mode === "video" ? "video/webm" : "audio/webm") }));
         s.getTracks().forEach((t) => t.stop()); setStream(null);
+        const type = mr.mimeType || chunks[0]?.type || mime || (mode === "video" ? "video/mp4" : "audio/mp4");
+        const out = new Blob(chunks, { type });
+        if (out.size === 0) { setError("Recording failed – nothing was recorded. Check that the microphone is allowed and not used by another app, then press Record again."); return; }
+        setBlob(out);
       };
-      mr.start(); rec.current = mr; started.current = Date.now(); setRecording(true);
+      mr.start(1000); rec.current = mr; started.current = Date.now(); setRecording(true);
 
       // Live level meter + hands-free silence detection
       try {
@@ -269,16 +304,22 @@ export function useRecorder() {
 
       const Ctor = (window as unknown as { SpeechRecognition?: new () => SR; webkitSpeechRecognition?: new () => SR }).SpeechRecognition
         ?? (window as unknown as { webkitSpeechRecognition?: new () => SR }).webkitSpeechRecognition;
-      if (Ctor) {
+      if (isIOS()) {
+        // iPhone/iPad cannot record and recognise speech at the same time – recognition would break the recording.
+        setSpeechError("On iPhone and iPad, automatic speech recognition can't run while recording. Your recording is saved – please type what you said in the box below.");
+      } else if (!Ctor) {
+        setSpeechError("This browser can't recognise speech automatically. Your recording is saved – please type what you said in the box below (Chrome or Edge can recognise speech).");
+      } else {
         const r = new Ctor(); r.lang = "en-US"; r.continuous = true; r.interimResults = true;
-        r.onresult = (e) => setTranscript(Array.from(e.results).map((x) => x[0].transcript).join(" "));
-        try { r.start(); sr.current = r; } catch { /* already running */ }
+        r.onresult = (e) => { setSpeechError(undefined); setTranscript(Array.from(e.results).map((x) => x[0].transcript).join(" ")); };
+        r.onerror = (e) => { if (e.error !== "aborted") setSpeechError(SPEECH_ERRORS[e.error] ?? "Speech recognition failed. Please type what you said in the box below."); };
+        try { r.start(); sr.current = r; } catch { setSpeechError("Speech recognition could not start. Please type what you said in the box below."); }
       }
     } catch {
       setError(mode === "video" ? "Camera or microphone not available. Allow access, or switch to audio only." : "Microphone not available. Allow microphone access (or reconnect your headset) and try again.");
     }
   }
-  return { recording, blob, transcript, setTranscript, duration, error, start, stop, mode, setMode, stream, level, handsFree: prefs.handsFree };
+  return { recording, blob, transcript, setTranscript, duration, error, speechError, start, stop, mode, setMode, stream, level, handsFree: prefs.handsFree };
 }
 
 /** Mode switch, device settings, live level, camera preview and playback. Shared by session speaking tasks and speaking exams. */
@@ -286,7 +327,9 @@ export function RecorderControls({ r }: { r: ReturnType<typeof useRecorder> }) {
   const preview = useRef<HTMLVideoElement>(null);
   useEffect(() => { if (preview.current) preview.current.srcObject = r.stream; }, [r.stream]);
   const [url, setUrl] = useState<string | null>(null);
+  const [playError, setPlayError] = useState(false);
   useEffect(() => {
+    setPlayError(false);
     if (!r.blob) { setUrl(null); return; }
     const u = URL.createObjectURL(r.blob); setUrl(u);
     return () => URL.revokeObjectURL(u);
@@ -324,9 +367,16 @@ export function RecorderControls({ r }: { r: ReturnType<typeof useRecorder> }) {
       </div>
       {r.recording && r.mode === "video" && <video ref={preview} autoPlay muted playsInline className="w-full max-w-sm rounded-lg bg-black" />}
       {url && !r.recording && (r.blob!.type.startsWith("video")
-        ? <SinkVideo controls src={url} className="w-full max-w-sm rounded-lg bg-black" />
-        : <SinkAudio controls src={url} />)}
-      {r.error && <p className="text-sm text-rose-600">{r.error}</p>}
+        ? <SinkVideo key={url} controls playsInline src={url} className="w-full max-w-sm rounded-lg bg-black" onError={() => setPlayError(true)} />
+        : <SinkAudio key={url} controls src={url} onError={() => setPlayError(true)} />)}
+      {playError && r.blob && !r.recording && (
+        <p className="rounded-lg bg-amber-50 p-2 text-sm text-amber-800">⚠️ This device can&apos;t play the recording back, but it was recorded ({Math.round(r.blob.size / 1024)} KB) and will be saved when you submit.</p>
+      )}
+      {r.error && <p className="rounded-lg bg-rose-50 p-2 text-sm text-rose-700">❌ {r.error}</p>}
+      {r.speechError && <p className="rounded-lg bg-amber-50 p-2 text-sm text-amber-800">🗣️ {r.speechError}</p>}
+      {!r.recording && r.blob && !r.transcript.trim() && !r.speechError && (
+        <p className="rounded-lg bg-amber-50 p-2 text-sm text-amber-800">🗣️ We couldn&apos;t recognise any words. Please type what you said in the box below, or record again closer to the microphone.</p>
+      )}
       <details className="rounded-lg border border-slate-200 bg-slate-50 p-2">
         <summary className="cursor-pointer text-xs font-semibold text-slate-600">🎧 Microphone, headset, Bluetooth &amp; hands-free settings</summary>
         <div className="pt-3"><VoiceSettings compact /></div>

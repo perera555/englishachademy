@@ -80,7 +80,8 @@ export async function getCourseTree(studentId: string, courseId: string) {
       prevCompleted = status === "COMPLETED";
       total++;
       if (status === "COMPLETED") done++;
-      return { ...s, status, locked, contentPct, bestScore: p?.bestScore ?? null };
+      const examUnlocked = status === "COMPLETED" || contentPct >= (s.minContentPercent ?? settings.minContentPercent);
+      return { ...s, status, locked, contentPct, examUnlocked, bestScore: p?.bestScore ?? null };
     }),
   }));
   return { course, modules, total, done, percent: total ? Math.round((done / total) * 100) : 0 };

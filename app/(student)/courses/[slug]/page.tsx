@@ -61,7 +61,7 @@ export default async function CoursePage({ params }: PageProps<"/courses/[slug]"
                 {!enrollment ? null : s.locked ? <span className="text-xs text-slate-400">🔒 Complete the previous session</span>
                   : <span className="flex gap-2">
                       <Link className={s.status === "COMPLETED" ? "btn-outline btn-sm" : "btn btn-sm"} href={`/learn/${s.id}`}>{s.status === "COMPLETED" ? "Review" : s.status === "IN_PROGRESS" ? "Resume" : "Start"}</Link>
-                      {s.assessments.filter((a) => a.type === "SESSION").map((a) => s.contentPct >= 100 || s.status === "COMPLETED"
+                      {s.assessments.filter((a) => a.type === "SESSION").map((a) => s.examUnlocked
                         ? <Link key={a.id} className="btn-outline btn-sm" href={`/exams/${a.id}`}>📝 Exam</Link>
                         : <span key={a.id} className="btn-outline btn-sm opacity-50" title="Finish the lesson to unlock">🔒 Exam</span>)}
                       {s.assessments.some((a) => a.type !== "SESSION") && (

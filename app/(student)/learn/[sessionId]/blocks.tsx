@@ -1,8 +1,9 @@
 "use client";
 
 import { useRef, useState, useTransition } from "react";
+import { useRouter } from "next/navigation";
 import { completeReadBlock, submitQuestions, submitSpeaking, submitWriting } from "@/app/actions/student";
-import { ListenButton, RecorderControls, useRecorder } from "@/components/speech";
+import { ListenButton, RecorderControls, recordingFileName, useRecorder } from "@/components/speech";
 import type { ChartSpec, InlineQuestion } from "@/lib/content-types";
 import { DataChart } from "@/components/data-chart";
 
@@ -94,8 +95,9 @@ function Prose({ text }: { text: string }) {
 
 function MarkRead({ id, done, elapsed, label = "Mark as learned" }: { id: string; done: boolean; elapsed: () => number; label?: string }) {
   const [pending, start] = useTransition();
+  const router = useRouter();
   if (done) return null;
-  return <button className="btn btn-sm mt-4" disabled={pending} onClick={() => start(async () => { await completeReadBlock(id, elapsed()); })}>{pending ? "Saving…" : `✓ ${label}`}</button>;
+  return <button className="btn btn-sm mt-4" disabled={pending} onClick={() => start(async () => { await completeReadBlock(id, elapsed()); router.refresh(); })}>{pending ? "Saving…" : `✓ ${label}`}</button>;
 }
 
 export function QuestionInput({ q, value, onChange, disabled }: { q: { id: string; type: string; options?: string[] | null }; value: unknown; onChange: (v: unknown) => void; disabled?: boolean }) {
@@ -124,6 +126,7 @@ function Questions({ contentId, questions, done, elapsed, showSinhala }: { conte
   const [answers, setAnswers] = useState<Record<string, unknown>>({});
   const [result, setResult] = useState<{ score: number; passed: boolean; results: QResult[] }>();
   const [pending, start] = useTransition();
+  const router = useRouter();
   const byId = new Map(result?.results.map((r) => [r.id, r]));
   return (
     <div className="mt-4 space-y-4">
@@ -146,7 +149,7 @@ function Questions({ contentId, questions, done, elapsed, showSinhala }: { conte
       {result && <p className={`text-sm font-semibold ${result.passed ? "text-emerald-700" : "text-amber-700"}`}>
         {result.passed ? `Great work – ${result.score}%! 🎉` : `${result.score}% – read the corrections and try again. Mistakes help you learn!`}</p>}
       {(!result || !result.passed) && (
-        <button className="btn btn-sm" disabled={pending} onClick={() => start(async () => { setResult(await submitQuestions(contentId, answers, elapsed())); })}>
+        <button className="btn btn-sm" disabled={pending} onClick={() => start(async () => { setResult(await submitQuestions(contentId, answers, elapsed())); router.refresh(); })}>
           {pending ? "Checking…" : result ? "Try again" : done ? "Practise again" : "Check answers"}
         </button>
       )}
@@ -159,6 +162,7 @@ function Speaking({ content, done, showSinhala }: { content: Content; done: bool
   const r = useRecorder();
   const [res, setRes] = useState<{ percentage: number; criteria: Record<string, number>; feedback: string[] }>();
   const [pending, start] = useTransition();
+  const router = useRouter();
   return (
     <div className="space-y-3">
       <p className="font-medium">{b.prompt}</p>
@@ -172,8 +176,8 @@ function Speaking({ content, done, showSinhala }: { content: Content; done: bool
           <textarea className="input" rows={2} value={r.transcript} onChange={(e) => r.setTranscript(e.target.value)} />
           <button className="btn btn-sm mt-2" disabled={pending} onClick={() => start(async () => {
             const fd = new FormData(); fd.set("contentId", content.id); fd.set("transcript", r.transcript); fd.set("durationSec", String(r.duration));
-            if (r.blob) fd.set("audio", new File([r.blob], r.blob.type.startsWith("video") ? "speech-video.webm" : "speech.webm", { type: r.blob.type }));
-            setRes(await submitSpeaking(fd));
+            if (r.blob) fd.set("audio", new File([r.blob], recordingFileName(r.blob, "speech"), { type: r.blob.type }));
+            setRes(await submitSpeaking(fd)); router.refresh();
           })}>{pending ? "Submitting…" : "Submit speaking"}</button>
         </div>
       )}
@@ -188,6 +192,7 @@ function Writing({ content, done, elapsed }: { content: Content; done: boolean; 
   const [text, setText] = useState("");
   const [res, setRes] = useState<{ percentage: number; criteria: Record<string, number>; feedback: string[]; wordCount: number; errors?: { found: string; fix: string; rule: string }[] }>();
   const [pending, start] = useTransition();
+  const router = useRouter();
   const words = text.trim() ? text.trim().split(/\s+/).length : 0;
   return (
     <div className="space-y-3">
@@ -197,7 +202,7 @@ function Writing({ content, done, elapsed }: { content: Content; done: boolean; 
       {b.checklist && <ul className="list-disc pl-5 text-sm text-slate-600">{b.checklist.map((c) => <li key={c}>{c}</li>)}</ul>}
       <textarea className="input" rows={6} value={text} onChange={(e) => setText(e.target.value)} placeholder="Write here…" />
       <div className="flex items-center justify-between text-xs text-slate-500"><span>{words} words (aim for {b.minWords}+)</span></div>
-      <button className="btn btn-sm" disabled={pending || words === 0} onClick={() => start(async () => { setRes(await submitWriting(content.id, text, elapsed())); })}>{pending ? "Checking…" : "Submit writing"}</button>
+      <button className="btn btn-sm" disabled={pending || words === 0} onClick={() => start(async () => { setRes(await submitWriting(content.id, text, elapsed())); router.refresh(); })}>{pending ? "Checking…" : "Submit writing"}</button>
       {res && <><Estimate res={res} />{b.modelAnswer && <details className="text-sm"><summary className="cursor-pointer text-brand">See a model answer</summary><p className="mt-2 rounded bg-slate-50 p-3">{b.modelAnswer}</p></details>}</>}
       {done && !res && <p className="text-sm text-emerald-700">Submitted ✓ – your writing is saved in your Learning Record.</p>}
     </div>

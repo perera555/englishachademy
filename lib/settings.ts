@@ -4,7 +4,7 @@ import { db } from "./db";
 /** Admin-configurable rules. Stored in the Setting table; these are the defaults. */
 export const DEFAULT_SETTINGS = {
   /** % of mandatory session content that must be completed */
-  minContentPercent: 100,
+  minContentPercent: 75,
   /** minimum session-assessment score to complete a session */
   sessionPassMark: 70,
   /** default retake limit for assessments without their own (null = unlimited) */

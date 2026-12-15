@@ -2,7 +2,7 @@
 
 import { useEffect, useRef, useState, useTransition } from "react";
 import { finishExam, uploadExamRecording } from "@/app/actions/student";
-import { ListenButton, RecorderControls, useRecorder } from "@/components/speech";
+import { ListenButton, RecorderControls, recordingFileName, useRecorder } from "@/components/speech";
 import { QuestionInput } from "../../../learn/[sessionId]/blocks";
 import { DataChart } from "@/components/data-chart";
 import type { ChartSpec } from "@/lib/content-types";
@@ -95,7 +95,7 @@ function SpeakingAnswer({ q, value, onChange }: { q: Q; value?: { transcript: st
           <textarea className="input" rows={2} value={r.transcript} onChange={(e) => r.setTranscript(e.target.value)} />
           <button type="button" className="btn btn-sm mt-2" disabled={saving} onClick={() => start(async () => {
             let recordingPath: string | undefined;
-            if (r.blob) { const fd = new FormData(); fd.set("audio", new File([r.blob], r.blob.type.startsWith("video") ? "answer-video.webm" : "answer.webm", { type: r.blob.type })); recordingPath = (await uploadExamRecording(fd)).path ?? undefined; }
+            if (r.blob) { const fd = new FormData(); fd.set("audio", new File([r.blob], recordingFileName(r.blob, "answer"), { type: r.blob.type })); recordingPath = (await uploadExamRecording(fd)).path ?? undefined; }
             onChange({ transcript: r.transcript, durationSec: r.duration, recordingPath });
           })}>{saving ? "Saving…" : "Save this answer"}</button>
         </div>
